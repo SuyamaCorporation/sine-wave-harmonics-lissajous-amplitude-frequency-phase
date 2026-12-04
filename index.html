@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>波形ハーモニクス & リサージュ図形</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #000; color: #00ff41; font-family: 'Courier New', monospace; }
+  .panel { background: #0a0a0a; border: 1px solid #1a3a1a; border-radius: 0.5rem; }
+  .slider-row { display: flex; align-items: center; gap: 0.5rem; }
+  input[type=range] { accent-color: #00ff41; flex: 1; height: 4px; }
+  .val-label { min-width: 3.5rem; text-align: right; color: #00ff41; font-size: 0.75rem; }
+  .tab-btn { padding: 0.4rem 1.2rem; border-radius: 0.25rem; cursor: pointer; font-size: 0.85rem; border: 1px solid #1a3a1a; color: #666; transition: all 0.2s; }
+  .tab-btn.active { background: #00ff41; color: #000; border-color: #00ff41; }
+  .wave-label { font-size: 0.72rem; }
+  .preset-btn { background: #0a0a0a; border: 1px solid #1a3a1a; color: #00cc33; padding: 0.2rem 0.5rem; border-radius: 0.25rem; cursor: pointer; font-size: 0.72rem; transition: all 0.15s; }
+  .preset-btn:hover { background: #00ff41; color: #000; }
+  canvas { border: 1px solid #1a3a1a; border-radius: 0.25rem; display: block; }
+  h1 { color: #00ff41; text-shadow: 0 0 10px #00ff4180; }
+  .label-sm { color: #00aa22; font-size: 0.72rem; }
+</style>
+</head>
+<body class="min-h-screen p-4">
+<div class="max-w-5xl mx-auto">
+  <h1 class="text-2xl font-bold text-center mb-1">波形ハーモニクス &amp; リサージュ図形</h1>
+  <p class="text-center mb-5" style="color:#00883322;font-size:0.8rem;">Sine Wave Harmonics / Lissajous Figure Visualizer</p>
+
+  <!-- Mode Tabs -->
+  <div class="flex gap-2 mb-4">
+    <button class="tab-btn active" id="tab-wave" onclick="setMode('wave')">波形モード</button>
+    <button class="tab-btn" id="tab-lissajous" onclick="setMode('lissajous')">リサージュ図形モード</button>
+  </div>
+
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- Controls -->
+    <div class="md:col-span-1">
+      <!-- Wave Mode Controls -->
+      <div id="ctrl-wave" class="panel p-4">
+        <div class="text-sm font-bold mb-3" style="color:#00ff41">🎵 波形コントロール</div>
+        <div id="wave-controls"></div>
+      </div>
+
+      <!-- Lissajous Controls -->
+      <div id="ctrl-lissajous" class="panel p-4 hidden">
+        <div class="text-sm font-bold mb-3" style="color:#00ff41">🌀 リサージュ コントロール</div>
+        <div class="mb-3">
+          <div class="text-xs mb-2" style="color:#00cc33">プリセット（周波数比）</div>
+          <div class="flex flex-wrap gap-1" id="presets"></div>
+        </div>
+        <div id="lissajous-controls"></div>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div class="md:col-span-2">
+      <div class="panel p-3">
+        <canvas id="mainCanvas"></canvas>
+        <div id="chart-info" class="text-xs mt-2" style="color:#00883322"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let mode = 'wave';
+let animId = null;
+let t = 0;
+let lissajousTrail = [];
+
+// Wave parameters: 3 waves
+const waves = [
+  { A: 1.0, f: 1.0, phi: 0.0, color: '#00ff41', label: '波1' },
+  { A: 0.5, f: 2.0, phi: 0.0, color: '#ff6600', label: '波2' },
+  { A: 0.3, f: 3.0, phi: Math.PI / 4, color: '#6699ff', label: '波3' },
+];
+
+// Lissajous params
+const lis = { Ax: 1.0, fx: 3.0, phix: 0.0, Ay: 1.0, fy: 2.0, phiy: Math.PI / 2 };
+
+const presets = [
+  { label: '1:1', fx: 1, fy: 1, phi: Math.PI / 4 },
+  { label: '1:2', fx: 1, fy: 2, phi: Math.PI / 2 },
+  { label: '2:3', fx: 2, fy: 3, phi: Math.PI / 4 },
+  { label: '3:4', fx: 3, fy: 4, phi: Math.PI / 2 },
+  { label: '3:5', fx: 3, fy: 5, phi: Math.PI / 4 },
+  { label: '5:6', fx: 5, fy: 6, phi: Math.PI / 2 },
+];
+
+function buildWaveControls() {
+  const container = document.getElementById('wave-controls');
+  container.innerHTML = '';
+  waves.forEach((w, i) => {
+    const div = document.createElement('div');
+    div.className = 'mb-4';
+    const wlbl = document.createElement('div');
+    wlbl.className = 'text-xs mb-1';
+    wlbl.style.color = w.color;
+    wlbl.textContent = w.label;
+    div.appendChild(wlbl);
+
+    const sliders = [
+      { key: 'A', min: 0.1, max: 2.0, step: 0.1, label: '振幅' },
+      { key: 'f', min: 0.5, max: 10, step: 0.5, label: '周波数' },
+      { key: 'phi', min: 0, max: 6.28, step: 0.1, label: '位相' },
+    ];
+    sliders.forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'slider-row mb-1';
+      const lbl = document.createElement('span');
+      lbl.className = 'label-sm';
+      lbl.style.minWidth = '3rem';
+      lbl.textContent = s.label;
+      const inp = document.createElement('input');
+      inp.type = 'range'; inp.min = s.min; inp.max = s.max; inp.step = s.step;
+      inp.value = w[s.key];
+      const val = document.createElement('span');
+      val.className = 'val-label';
+      val.textContent = w[s.key].toFixed(2);
+      inp.addEventListener('input', () => {
+        waves[i][s.key] = parseFloat(inp.value);
+        val.textContent = waves[i][s.key].toFixed(2);
+      });
+      row.appendChild(lbl); row.appendChild(inp); row.appendChild(val);
+      div.appendChild(row);
+    });
+    container.appendChild(div);
+  });
+}
+
+function buildLissajousControls() {
+  const container = document.getElementById('lissajous-controls');
+  container.innerHTML = '';
+  const groups = [
+    { prefix: 'X', keys: [{ k: 'Ax', min: 0.1, max: 2, step: 0.1, label: 'Ax' }, { k: 'fx', min: 0.5, max: 10, step: 0.5, label: 'fx' }, { k: 'phix', min: 0, max: 6.28, step: 0.1, label: 'φx' }] },
+    { prefix: 'Y', keys: [{ k: 'Ay', min: 0.1, max: 2, step: 0.1, label: 'Ay' }, { k: 'fy', min: 0.5, max: 10, step: 0.5, label: 'fy' }, { k: 'phiy', min: 0, max: 6.28, step: 0.1, label: 'φy' }] },
+  ];
+  groups.forEach(g => {
+    const div = document.createElement('div');
+    div.className = 'mb-4';
+    const glbl = document.createElement('div');
+    glbl.className = 'text-xs mb-1';
+    glbl.style.color = '#00cc33';
+    glbl.textContent = g.prefix + '方向';
+    div.appendChild(glbl);
+    g.keys.forEach(s => {
+      const row = document.createElement('div');
+      row.className = 'slider-row mb-1';
+      const lbl = document.createElement('span');
+      lbl.className = 'label-sm';
+      lbl.style.minWidth = '2.5rem';
+      lbl.textContent = s.label;
+      const inp = document.createElement('input');
+      inp.id = 'lis_' + s.k;
+      inp.type = 'range'; inp.min = s.min; inp.max = s.max; inp.step = s.step;
+      inp.value = lis[s.k];
+      const val = document.createElement('span');
+      val.className = 'val-label';
+      val.textContent = lis[s.k].toFixed(2);
+      inp.addEventListener('input', () => {
+        lis[s.k] = parseFloat(inp.value);
+        val.textContent = lis[s.k].toFixed(2);
+        lissajousTrail = [];
+      });
+      row.appendChild(lbl); row.appendChild(inp); row.appendChild(val);
+      div.appendChild(row);
+    });
+    container.appendChild(div);
+  });
+
+  // Build presets
+  const pc = document.getElementById('presets');
+  pc.innerHTML = '';
+  presets.forEach(p => {
+    const btn = document.createElement('button');
+    btn.className = 'preset-btn';
+    btn.textContent = p.label;
+    btn.addEventListener('click', () => {
+      lis.fx = p.fx; lis.fy = p.fy; lis.phiy = p.phi;
+      ['fx', 'fy', 'phiy'].forEach(k => {
+        const el = document.getElementById('lis_' + k);
+        if (el) { el.value = lis[k]; el.dispatchEvent(new Event('input')); }
+      });
+      lissajousTrail = [];
+    });
+    pc.appendChild(btn);
+  });
+}
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('tab-wave').classList.toggle('active', m === 'wave');
+  document.getElementById('tab-lissajous').classList.toggle('active', m === 'lissajous');
+  document.getElementById('ctrl-wave').classList.toggle('hidden', m !== 'wave');
+  document.getElementById('ctrl-lissajous').classList.toggle('hidden', m !== 'lissajous');
+  lissajousTrail = [];
+}
+
+function getCanvasSize() {
+  const container = document.getElementById('mainCanvas').parentElement;
+  const W = container.clientWidth - 24;
+  const H = Math.max(280, Math.min(420, W * 0.6));
+  return { W, H };
+}
+
+function drawWave() {
+  const canvas = document.getElementById('mainCanvas');
+  const { W, H } = getCanvasSize();
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  const pad = { top: 20, right: 20, bottom: 20, left: 20 };
+  const cW = W - pad.left - pad.right;
+  const cH = H - pad.top - pad.bottom;
+  const midY = pad.top + cH / 2;
+
+  // Grid
+  ctx.strokeStyle = '#0d2e0d'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + (i / 4) * cH;
+    ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + cW, y); ctx.stroke();
+  }
+  ctx.strokeStyle = '#0d2e0d';
+  for (let i = 0; i <= 8; i++) {
+    const x = pad.left + (i / 8) * cW;
+    ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, pad.top + cH); ctx.stroke();
+  }
+
+  // Axis
+  ctx.strokeStyle = '#1a4a1a'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(pad.left, midY); ctx.lineTo(pad.left + cW, midY); ctx.stroke();
+
+  const N = 600;
+  const duration = 4; // seconds shown
+  const amplitude_scale = cH / 2.5;
+
+  // Individual waves (thin)
+  waves.forEach(w => {
+    ctx.strokeStyle = w.color + '66'; ctx.lineWidth = 1; ctx.setLineDash([]);
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) {
+      const frac = i / N;
+      const time = t + frac * duration;
+      const y = midY - w.A * Math.sin(2 * Math.PI * w.f * time + w.phi) * amplitude_scale;
+      const x = pad.left + frac * cW;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  });
+
+  // Composite wave (thick)
+  ctx.strokeStyle = '#00ff41'; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) {
+    const frac = i / N;
+    const time = t + frac * duration;
+    const sum = waves.reduce((s, w) => s + w.A * Math.sin(2 * Math.PI * w.f * time + w.phi), 0);
+    const y = midY - sum * amplitude_scale * 0.6;
+    const x = pad.left + frac * cW;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Now marker
+  ctx.strokeStyle = '#ff003366'; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.moveTo(pad.left, pad.top); ctx.lineTo(pad.left, pad.top + cH); ctx.stroke();
+  ctx.setLineDash([]);
+
+  document.getElementById('chart-info').textContent = '── 合成波  各細線: Wave1/2/3';
+}
+
+function drawLissajous() {
+  const canvas = document.getElementById('mainCanvas');
+  const { W, H } = getCanvasSize();
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H / 2;
+  const scale = Math.min(W, H) * 0.38;
+
+  // Grid circles
+  ctx.strokeStyle = '#0d2e0d'; ctx.lineWidth = 1;
+  [0.33, 0.66, 1].forEach(r => {
+    ctx.beginPath(); ctx.arc(cx, cy, scale * r, 0, Math.PI * 2); ctx.stroke();
+  });
+  ctx.beginPath(); ctx.moveTo(cx - scale, cy); ctx.lineTo(cx + scale, cy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, cy - scale); ctx.lineTo(cx, cy + scale); ctx.stroke();
+
+  // Add current point to trail
+  const px = cx + lis.Ax * Math.cos(2 * Math.PI * lis.fx * t + lis.phix) * scale;
+  const py = cy + lis.Ay * Math.sin(2 * Math.PI * lis.fy * t + lis.phiy) * scale;
+  lissajousTrail.push({ x: px, y: py });
+
+  const maxTrail = 2000;
+  if (lissajousTrail.length > maxTrail) lissajousTrail = lissajousTrail.slice(-maxTrail);
+
+  // Draw trail with fade
+  if (lissajousTrail.length > 1) {
+    for (let i = 1; i < lissajousTrail.length; i++) {
+      const alpha = i / lissajousTrail.length;
+      ctx.strokeStyle = `rgba(0,255,65,${alpha * 0.9})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(lissajousTrail[i - 1].x, lissajousTrail[i - 1].y);
+      ctx.lineTo(lissajousTrail[i].x, lissajousTrail[i].y);
+      ctx.stroke();
+    }
+  }
+
+  // Current point
+  ctx.fillStyle = '#00ff41';
+  ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#00ff4166'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.stroke();
+
+  document.getElementById('chart-info').textContent =
+    `fx:fy = ${lis.fx}:${lis.fy}  |  Ax=${lis.Ax.toFixed(1)} Ay=${lis.Ay.toFixed(1)}  |  φy=${lis.phiy.toFixed(2)}rad`;
+}
+
+function animate() {
+  t += 0.016;
+  if (mode === 'wave') drawWave();
+  else drawLissajous();
+  animId = requestAnimationFrame(animate);
+}
+
+window.addEventListener('resize', () => { lissajousTrail = []; });
+
+buildWaveControls();
+buildLissajousControls();
+animate();
+</script>
+</body>
+</html>
